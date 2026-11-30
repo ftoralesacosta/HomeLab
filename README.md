@@ -29,7 +29,7 @@ Each web app has its own subdomain, for example `sonarr.ftoralesacosta.me`.
 | Downloads | `sabnzbd` (Usenet). `qbittorrent` and `slskd` (Soulseek), both inside the `vpn` container (gluetun, ProtonVPN) |
 | Home | `homeassistant` (ha.) |
 | Knowledge | `kiwix` (wiki.): offline Wikipedia, see [kiwix/README.md](kiwix/README.md) |
-| Other | `actual` + `actual-ai` (budget.; receipts.), `mc` (Minecraft, port 25565), `website` (ftoralesacosta.me) |
+| Other | `actual` + `actual-ai` (budget.; receipts.), `mc` (Minecraft, port 25565), `steam` (full Steam desktop streamed to a browser via Selkies, at steam.), `website` (ftoralesacosta.me) |
 
 ## Daily operations
 
@@ -194,6 +194,7 @@ login. Gated apps need a second factor (TOTP or security key). Details: [autheli
 | Open WebUI | OIDC ("Continue with Authelia"); the account is created as a normal *user*. Its *Deep Research* model (admins) uses Local Deep Research with a service account, so LDR needs no login of its own | admin, family, friends |
 | Kavita | OIDC with auto-login (client `kavita`, policy `media`). The first login creates the account with roles Login, Bookmark, Download and the shared `Books` library. Authelia shows a consent screen on each fresh login, because Kavita always requests `offline_access` | admin, family |
 | Actual | OIDC (client `actual-budget`, policy `admin_only`). `ACTUAL_USER_CREATION_MODE=login` creates the Actual user on the first login (role *basic*); share budget files with them in Actual | admin |
+| Steam (steam.) | Gate. Selkies has no login of its own (`CUSTOM_USER`/`PASSWORD` are unset on purpose), so the Authelia gate is the only login. NPM host uses the `steam.conf` snippet (long WebSocket timeouts) | admin |
 
 A **gate** is one line in an NPM host's Advanced config: `include /snippets/authelia.conf;`
 ([snippet](nginx-proxy-manager/snippets/authelia.conf)). It sends visitors to the login page;
@@ -248,7 +249,7 @@ Prowlarr holds the indexers and syncs them to the *arr apps; Bindery pulls them 
 | All torrents stay at "downloading metadata", but the VPN has web access | The VPN server does not allow P2P (for example New York) | Keep `SERVER_CITIES` on a P2P city. We use Amsterdam |
 | Seeds are visible, but 0 B/s | qBittorrent is still bound to `lo` after a VPN drop | The VPN up-command fixes this by itself. Check `/api/v2/app/preferences`: `current_network_interface` must be `""` |
 | One magnet stays at "downloading metadata" for 10+ minutes | DHT through the VPN is unreliable | Get the file with `curl -A "Mozilla/5.0" -o /tmp/x.torrent "https://itorrents.org/torrent/<INFOHASH>.torrent"` and add it to qBittorrent (category `tv-sonarr`). Sonarr and Radarr are not affected |
-| Every download tops out around 10–14 MB/s | The server's Wi-Fi link (~110 Mbit/s measured), not the apps | Use the cable: `server/setup-wired.sh` (see [Network](#network)) |
+| Every download tops out around 10–14 MB/s | Was the server's Wi-Fi link (~50–110 Mbit/s); fixed 2026-11-30 by the cable (~280 Mbit/s down, ~190 up measured) | Check `ip route get 1.1.1.1` says `dev eno0` (see [Network](#network)) |
 
 ## Network
 
@@ -256,7 +257,7 @@ Prowlarr holds the indexers and syncs them to the *arr apps; Bindery pulls them 
 |---|---|
 | Internet | Verizon Fios through a GPON SFP stick in the router (no Verizon ONT or router) |
 | Router | Banana Pi BPI-R4, OpenWrt 25.12, 192.168.4.1. Away: `ssh -L 8443:192.168.4.1:443 fernando@ftoralesacosta.me`, then https://localhost:8443 |
-| Server | 192.168.4.51 (DHCP reservation) on Wi-Fi `wlp130s0`. The wired ports (`enp129s0`, `eno0`) are not cabled yet; [server/setup-wired.sh](server/setup-wired.sh) makes the cable primary and keeps Wi-Fi as backup |
+| Server | 192.168.4.51 on the cable `eno0` (Intel, 1 Gbit/s; static, `/etc/network/interfaces.d/eno0`). Wi-Fi `wlp130s0` is backup only: 192.168.4.52, default route metric 600. Set up by [server/setup-wired.sh](server/setup-wired.sh) (undo: `sudo bash server/setup-wired.sh --revert`). `enp129s0` is unused |
 | Port forwards | TCP 22 (SSH), 80 + 443 (NPM), 25565 (Minecraft) |
 | DNS | Subdomains go through the Cloudflare proxy. `ftoralesacosta.me` and `mc.` are DNS-only, because Minecraft is not HTTP. `cloudflare-ddns` keeps `@`, `mc.` and `wiki.` current |
 | Jellyfin at home | The router's DNS sends `jellyfin.ftoralesacosta.me` to 192.168.4.51, so media stays on the LAN |

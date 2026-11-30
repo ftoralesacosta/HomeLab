@@ -432,6 +432,42 @@ services:
     volumes:
       - ${DOCKERDIR}/minecraft-server_SNAPSHOT/data:/data
 
+  # Browser-accessible Steam (Selkies web desktop) for remote play from a laptop
+  # browser. Reached only through NPM + the Authelia gate at
+  # https://steam.ftoralesacosta.me: no host ports, NPM proxies to steam:3000
+  # over proxy-net (see nginx-proxy-manager/snippets/steam.conf). No
+  # CUSTOM_USER/PASSWORD - Selkies has no auth by default, so the Authelia gate
+  # is the only login (native, like the other gated apps). The container is a
+  # full desktop with passwordless sudo, so it must never be reachable except
+  # through the gate.
+  # seccomp/apparmor unconfined: Steam runs games in bubblewrap, which Docker's
+  # default profiles block. The GPU needs the host render gid (105) added.
+  # config on the OS NVMe; game library on the fast /mnt/data NVMe (after first
+  # launch add /steamlibrary in Steam -> Settings -> Storage).
+  steam:
+    <<: *app
+    image: lscr.io/linuxserver/steam:latest
+    container_name: steam
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
+    group_add:
+      - "44"      # video  (/dev/dri/card0)
+      - "105"     # render (/dev/dri/renderD128) - Intel iGPU encode
+    devices:
+      - /dev/dri:/dev/dri
+    environment:
+      <<: *lsio-env
+      TITLE: Steam
+      # Gaming/video streaming (damage-tracking off), WebSocket transport, which
+      # is what survives the Cloudflare proxy (WebRTC/UDP would not).
+      SELKIES_VIDEO_STREAMING_MODE: "true"
+      SELKIES_MODE: websockets
+    volumes:
+      - ${DOCKERDIR}/steam/config:/config
+      - /mnt/data/steam-library:/steamlibrary
+    shm_size: "2gb"
+
   # --- Web ----------------------------------------------------------------------------
   website:
     <<: *app
@@ -450,7 +486,7 @@ services:
       SEARXNG_SECRET: ${SEARXNG_SECRET}
     ports:
       - "127.0.0.1:8888:8080"      # Open WebUI + Hermes (host network / host process)
-      - "192.168.4.51:8888:8080"   # LAN browser access (wlp130s0)
+      - "192.168.4.51:8888:8080"   # LAN browser access (server LAN address, on eno0)
     volumes:
       - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
 
