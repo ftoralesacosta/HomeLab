@@ -139,6 +139,34 @@ services:
       - ${DOCKERDIR}/kavita/config:/config
       - /mnt/media/:/media
 
+  # Music: requests, discovery, a native library engine (scan/tag/fingerprint/
+  # organize) and a web player. Replaced Lidarr. It drives the slskd download
+  # client over slskd's HTTP API (vpn-gateway:5030) and files finished downloads
+  # into /mnt/media/Music. Not exposed directly: NPM -> droppedneedle:8688.
+  # Login is OIDC via Authelia (client 'droppedneedle'); see droppedneedle/README.md.
+  droppedneedle:
+    <<: *app
+    image: droppedneedle/droppedneedle:latest
+    container_name: droppedneedle
+    environment:
+      <<: *tz
+      PUID: "1000"
+      PGID: "1000"
+      UMASK: "022"              # match the rest of the stack
+      PORT: "8688"
+      # One shared mount: the library (/data/Music) and slskd's completions
+      # (/data/slskd, host /mnt/media/slskd) are on the same filesystem, so a
+      # finished download is moved into the library, not copied.
+      SLSKD_DOWNLOADS_PATH: /data/slskd
+      # Trust X-Forwarded-* from NPM on proxy-net (same as Bindery / LDR).
+      TRUSTED_PROXY_IPS: 172.23.0.0/16
+    volumes:
+      - ${DOCKERDIR}/droppedneedle/config:/app/config
+      - ${DOCKERDIR}/droppedneedle/cache:/app/cache
+      - ${DOCKERDIR}/droppedneedle/plugins:/app/plugins
+      - ${DOCKERDIR}/droppedneedle/imports:/app/imports
+      - /mnt/media:/data
+
   # --- Media: *arr stack (gated by Authelia; apps run External auth) -------------
   sonarr:
     <<: *app
@@ -159,16 +187,6 @@ services:
       UMASK_SET: "022"
     volumes:
       - ${DOCKERDIR}/radarr/config:/config
-      - /mnt/media/:/media
-      - /mnt/data/Downloads/:/downloads
-
-  lidarr:
-    <<: *app
-    image: lscr.io/linuxserver/lidarr:latest
-    container_name: lidarr
-    environment: *lsio-env
-    volumes:
-      - ${DOCKERDIR}/lidarr/config:/config
       - /mnt/media/:/media
       - /mnt/data/Downloads/:/downloads
 
@@ -239,7 +257,7 @@ services:
 
   flaresolverr:
     <<: *app
-    image: 21hsmw/flaresolverr:nodriver
+    image: flaresolverr/flaresolverr:v3.5.2  # official, maintained (replaced abandoned 21hsmw fork 2026-12-03)
     container_name: flaresolverr
     environment:
       <<: *tz
@@ -322,7 +340,7 @@ services:
       - TZ=America/New_York
       - SLSKD_UMASK=022
       - SLSKD_REMOTE_CONFIGURATION=true
-      # Let Lidarr (slskd plugin) delete completed downloads after import.
+      # Let DroppedNeedle delete completed downloads after import.
       - SLSKD_REMOTE_FILE_MANAGEMENT=true
       # Soulseek network account (auto-created on first login, see .env.example)
       - SLSKD_SLSK_USERNAME=${SLSKD_SLSK_USERNAME}
@@ -333,11 +351,12 @@ services:
       # Authelia is the login (NPM --authelia gate); slskd's own auth is off,
       # mirroring the *arrs' "External" auth.
       - SLSKD_NO_AUTH=true
-      - SLSKD_API_KEY=${SLSKD_API_KEY}    # used by the Lidarr slskd plugin over proxy-net
-      # Download inside the tree Lidarr already mounts, in a subfolder so the
-      # importer never sees partial files.
-      - SLSKD_DOWNLOADS_DIR=/downloads/slskd
-      - SLSKD_INCOMPLETE_DIR=/downloads/slskd/incomplete
+      - SLSKD_API_KEY=${SLSKD_API_KEY}    # used by DroppedNeedle over proxy-net
+      # Download into /mnt/media/slskd (mounted at /downloads), the same
+      # filesystem as the music library, so DroppedNeedle moves finished
+      # downloads in instead of copying. Partial files stay in a subfolder.
+      - SLSKD_DOWNLOADS_DIR=/downloads
+      - SLSKD_INCOMPLETE_DIR=/downloads/incomplete
       # Must share something: Soulseek blocks leechers.
       - SLSKD_SHARED_DIR=/music
       # Poll gluetun for VPN status + forwarded port, and adopt that port.
@@ -347,8 +366,8 @@ services:
       - SLSKD_VPN_GLUETUN_API_KEY=${GLUETUN_CONTROL_API_KEY}
     volumes:
       - ${DOCKERDIR}/slskd/config:/app
-      - /mnt/data/Downloads/:/downloads
-      - /mnt/media/Music:/music:ro
+      - /mnt/media/slskd:/downloads             # completions sit next to the library (same disk)
+      - /mnt/media/Music:/music:ro               # shared to the Soulseek network
     depends_on:
       vpn:
         condition: service_healthy
