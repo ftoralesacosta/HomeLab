@@ -195,7 +195,7 @@ login. Gated apps need a second factor (TOTP or security key). Details: [autheli
 | Jellyfin | No gate. Its own login form; a plugin checks the password against Authelia | admin, family |
 | Open WebUI | OIDC ("Continue with Authelia"); the account is created as a normal *user*. Its *Deep Research* model (admins) uses Local Deep Research with a service account, so LDR needs no login of its own | admin, family, friends |
 | Kavita | OIDC with auto-login (client `kavita`, policy `media`). The first login creates the account with roles Login, Bookmark, Download and the shared `Books` library. Authelia shows a consent screen on each fresh login, because Kavita always requests `offline_access` | admin, family |
-| DroppedNeedle | OIDC ("Continue with Authelia"; client `droppedneedle`, policy `approved`). The first sign-in creates a *User* account, whose requests wait for approval; an admin curates the library and makes accounts *Trusted* | admin, family, friends |
+| DroppedNeedle | Gate, then OIDC with auto-redirect ("Go straight to SSO"; client `droppedneedle`, policy `approved`), so users only ever see the Authelia login. The first sign-in creates a *User* account, whose requests wait for approval; make family *Trusted* under Settings → Users. Accounts link by verified email (the admin `fernando` has both a local password and OIDC). Music apps (later) need an `access_control` bypass for their API paths plus per-device app passwords | admin, family, friends |
 | Actual | OIDC (client `actual-budget`, policy `admin_only`). `ACTUAL_USER_CREATION_MODE=login` creates the Actual user on the first login (role *basic*); share budget files with them in Actual | admin |
 | Steam (steam.) | Gate. Selkies has no login of its own (`CUSTOM_USER`/`PASSWORD` are unset on purpose), so the Authelia gate is the only login. NPM host uses the `steam.conf` snippet (long WebSocket timeouts) | admin |
 
@@ -210,12 +210,19 @@ Why:
   nothing outside needs their API.
 - **Jellyfin has no gate.** TV and phone apps cannot show a web login page.
 - **Seerr has no gate.** Its Jellyfin login already uses the Authelia password; a gate would add a second login page.
+- **DroppedNeedle has both a gate and OIDC.** The gate keeps its login and first-run setup pages off
+  the internet; OIDC tells the app who you are. Its Authelia client must use
+  `token_endpoint_auth_method: client_secret_post`, the only method the app sends (with the
+  `client_secret_basic` default, SSO fails with "Single sign-on failed").
 - **Open WebUI does not link accounts by email.** Signup does not verify emails, so somebody could
   sign up with your address and take over your account.
 
 If Authelia is down: Open WebUI has a password login at `/auth?form=1`, Kavita at
 `/login?skipAutoLogin=true`, and `authelia/jellyfin-breakglass.sh` gives your Jellyfin user a local
-password again.
+password again. DroppedNeedle: the gate blocks it too, so tunnel past it
+(`ssh -L 8688:<droppedneedle IP>:8688 fernando@ftoralesacosta.me`) and use the local admin password;
+if that is lost, `docker compose run --rm droppedneedle droppedneedle-tool recovery-code fernando`
+(server stopped first).
 
 ## Secrets
 

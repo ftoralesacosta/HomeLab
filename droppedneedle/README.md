@@ -10,8 +10,12 @@ Feishin…) can play the same library.
 - Image: `droppedneedle/droppedneedle:latest` (AGPL-3.0, currently v3.1.x). Pin a version tag
   such as `:v3.1.0` in compose instead of `:latest` if you prefer no surprise updates.
 - Compose service `droppedneedle`: on `proxy-net` only (no host port); NPM proxies
-  `music.ftoralesacosta.me` → `droppedneedle:8688`. Login is **OIDC via Authelia**
-  (client `droppedneedle`), so the NPM host has **no** Authelia gate.
+  `music.ftoralesacosta.me` → `droppedneedle:8688`. The NPM host has the Authelia
+  **gate** (`access_control` rule for `music.`: admin, family, friends, 2FA), and inside it the app
+  logs users in with **OIDC via Authelia** (client `droppedneedle`, "Go straight to SSO" on).
+- Scripted admin work: `dn-login.sh` stores a Bearer session in `~/.config/droppedneedle/session`
+  (`dn-login.sh --logout` revokes it); the API spec is at `/openapi.json`.
+  `acoustid-check.sh` tests AcoustID keys (the app has no test button and only shows them masked).
 
 ## Paths
 
@@ -68,10 +72,11 @@ It prints the client secret once at the end — that is what you paste into the 
 ### 3. DNS and reverse proxy
 
 Add a **proxied** `music` A/CNAME record for `ftoralesacosta.me` in Cloudflare (like the other
-subdomains), then create the host — **no `--authelia`**, OIDC handles the login:
+subdomains), then create the host **behind the gate** (and keep the `music.` rule in Authelia's
+`access_control`):
 
 ```bash
-nginx-proxy-manager/add-host.sh music.ftoralesacosta.me droppedneedle:8688
+nginx-proxy-manager/add-host.sh music.ftoralesacosta.me droppedneedle:8688 --authelia
 nginx-proxy-manager/add-host.sh --delete lidarr.ftoralesacosta.me   # Lidarr is going away
 ```
 
@@ -92,7 +97,8 @@ Open `https://music.ftoralesacosta.me` (or `ssh -L 8688:droppedneedle:8688`, har
 4. **Settings → Security**: enter issuer `https://auth.ftoralesacosta.me`, client ID
    `droppedneedle`, the secret printed in step 2, and redirect URI
    `https://music.ftoralesacosta.me/api/v3/auth/oidc/callback`. **Test**, switch it on, Save.
-   Optionally turn on "Go straight to SSO".
+   Then turn on "Go straight to SSO". The Authelia client needs
+   `token_endpoint_auth_method: client_secret_post` (the app does not send `client_secret_basic`).
 
 ### 5. Bring across your Lidarr artists (do this while Lidarr still runs)
 
