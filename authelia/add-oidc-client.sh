@@ -3,10 +3,16 @@
 # its PBKDF2 digest, insert the client into configuration.yml, record the plaintext
 # secret in ../.env, validate the config and restart Authelia.
 #
-#   add-oidc-client.sh <client_id> <client_name> <redirect_uri> [policy]
+#   add-oidc-client.sh [--dry-run] [--auth-method basic|post] <client_id> <client_name> <redirect_uri> [policy]
+#
+# --auth-method sets token_endpoint_auth_method: how the app sends its client secret
+# to the token endpoint. basic (default, client_secret_basic) suits Open WebUI and
+# Actual; post (client_secret_post) is needed by apps that only send it in the request
+# body, e.g. DroppedNeedle and Kavita. A mismatch shows up as a failed SSO login and
+# Authelia logs "...configured to only support 'token_endpoint_auth_method' method...".
 #
 # Example (DroppedNeedle, music):
-#   ./add-oidc-client.sh droppedneedle DroppedNeedle \
+#   ./add-oidc-client.sh --auth-method post droppedneedle DroppedNeedle \
 #       https://music.ftoralesacosta.me/api/v3/auth/oidc/callback approved
 #
 #   ./add-oidc-client.sh --dry-run myapp MyApp https://x.example.com/cb media
@@ -15,8 +21,22 @@
 # at the end - paste it into the app). Existing clients and env vars are never
 # overwritten. Authelia is restarted only after the config validates.
 set -euo pipefail
-DRY=0; [ "${1:-}" = "--dry-run" ] && { DRY=1; shift; }
-if [ $# -lt 3 ]; then sed -n '3,16p' "$0"; exit 1; fi
+DRY=0; AUTH=basic
+while [ $# -gt 0 ]; do
+  case $1 in
+    --dry-run) DRY=1; shift ;;
+    --auth-method) AUTH=${2:-}; shift 2 || true ;;
+    --auth-method=*) AUTH=${1#*=}; shift ;;
+    --*) echo "unknown option: $1"; exit 1 ;;
+    *) break ;;
+  esac
+done
+if [ $# -lt 3 ]; then sed -n '3,22p' "$0"; exit 1; fi
+case $AUTH in
+  basic|client_secret_basic) AUTH=client_secret_basic ;;
+  post|client_secret_post)   AUTH=client_secret_post ;;
+  *) echo "--auth-method: basic or post"; exit 1 ;;
+esac
 CID=$1; NAME=$2; REDIR=$3; POLICY=${4:-approved}
 [[ $CID =~ ^[A-Za-z0-9._-]+$ ]] || { echo "client_id: letters, digits, . _ - only"; exit 1; }
 [[ $REDIR =~ ^https?:// ]] || { echo "redirect_uri must start with http(s)://"; exit 1; }
@@ -34,7 +54,7 @@ DIGEST=$(docker run --rm "$IMG" authelia crypto hash generate pbkdf2 --variant s
 [[ $DIGEST == '$pbkdf2-sha512$'* ]] || { echo "digest generation failed"; exit 1; }
 
 CID="$CID" NAME="$NAME" REDIR="$REDIR" POLICY="$POLICY" DIGEST="$DIGEST" \
-F="$F" ENVF="$ENVF" ENVVAR="$ENVVAR" SECRET="$SECRET" DRY="$DRY" python3 - <<'EOF'
+F="$F" ENVF="$ENVF" ENVVAR="$ENVVAR" SECRET="$SECRET" DRY="$DRY" AUTH="$AUTH" python3 - <<'EOF'
 import os, re, sys, tempfile
 cid, nm, redir, pol, dig, f = (os.environ[k] for k in ("CID","NAME","REDIR","POLICY","DIGEST","F"))
 s = open(f).read()
@@ -56,7 +76,7 @@ block = (
  "        grant_types: ['authorization_code']\n"
  "        access_token_signed_response_alg: 'none'\n"
  "        userinfo_signed_response_alg: 'none'\n"
- "        token_endpoint_auth_method: 'client_secret_basic'\n"
+ f"        token_endpoint_auth_method: '{os.environ['AUTH']}'\n"
 )
 if os.environ["DRY"] == "1":
     print("Would insert into " + f + ":\n" + block.replace(dig, "<pbkdf2 digest>"))
@@ -78,7 +98,7 @@ if os.path.exists(envf):
     else:
         with open(envf, "a") as fh:
             fh.write(("\n" if not env.endswith("\n") else "") + "%s=%s\n" % (var, os.environ["SECRET"]))
-print("OK: inserted client '%s' (policy '%s') into %s" % (cid, pol, f))
+print("OK: inserted client '%s' (policy '%s', %s) into %s" % (cid, pol, os.environ["AUTH"], f))
 EOF
 [ $DRY = 1 ] && exit 0
 
@@ -90,7 +110,7 @@ echo "Restarting Authelia..."
 docker restart authelia >/dev/null
 cat <<EOF
 
-Done. Client '$CID' is live (policy: $POLICY). The plaintext secret is in ../.env
+Done. Client '$CID' is live (policy: $POLICY, token auth: $AUTH). The plaintext secret is in ../.env
 as $ENVVAR.
 
 Paste this into the app's single-sign-on settings (issuer https://auth.ftoralesacosta.me):

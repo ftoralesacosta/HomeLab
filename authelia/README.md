@@ -72,7 +72,9 @@ adding their own device.
 | Kavita | OIDC client `kavita` | Authorization policy `media` (admin, family with 2FA). OIDC settings are in `appsettings.json` (Authority, ClientId, Secret, Enabled) and in Kavita: Settings → OpenID Connect (Provision accounts, Auto login, default roles). Auto login is on and the local password login stays on as a fallback (`/login?skipAutoLogin=true`). New users get the `Books` library (OIDC setting `DefaultLibraries`). Kavita always requests `offline_access`, so Authelia always shows consent (implicit and remembered consent are not allowed with refresh tokens) |
 | DroppedNeedle | OIDC client `droppedneedle` | Authorization policy `approved` (admin, family, friends with 2FA). Client ID/secret, issuer `https://auth.ftoralesacosta.me` and redirect URI `https://music.ftoralesacosta.me/api/v3/auth/oidc/callback` go in the app under Settings → Security (all in the database, no env). "Go straight to SSO" is optional |
 
-**Add an OIDC app** with `./add-oidc-client.sh <client_id> <Name> <redirect_uri> [policy]`
+**Add an OIDC app** with `./add-oidc-client.sh [--auth-method basic|post] <client_id> <Name> <redirect_uri> [policy]`
+(`post` for apps that send the client secret in the request body, e.g. DroppedNeedle, Kavita; a
+mismatch makes SSO fail)
 — one step: it makes the secret, inserts the client, records it in `../.env`, validates the
 config and restarts Authelia. By hand:
 1. Add a client under `identity_providers.oidc.clients` in `configuration.yml`
