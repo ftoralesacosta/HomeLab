@@ -72,12 +72,11 @@ access_control:
         - "group:admin"
         - "group:family"
         - "group:friends"
-    # *arr stack (prowlarr/lidarr/sonarr/radarr): apps run External auth behind the
+    # *arr stack (prowlarr/sonarr/radarr): apps run External auth behind the
     # gate, so /api (and Prowlarr's /<n>/api sync paths) stay open for API-key
     # clients; everything else needs a login. /initialize.json stays gated.
     - domain:
       - "prowlarr.ftoralesacosta.me"
-      - "lidarr.ftoralesacosta.me"
       - "sonarr.ftoralesacosta.me"
       - "radarr.ftoralesacosta.me"
       resources:
@@ -86,7 +85,6 @@ access_control:
       policy: bypass
     - domain:
       - "prowlarr.ftoralesacosta.me"
-      - "lidarr.ftoralesacosta.me"
       - "sonarr.ftoralesacosta.me"
       - "radarr.ftoralesacosta.me"
       policy: two_factor
@@ -114,6 +112,13 @@ access_control:
       subject:
         - "group:admin"
         - "group:family"
+    # DroppedNeedle web UI (app signs users in via OIDC behind the gate).
+    - domain: "music.ftoralesacosta.me"
+      policy: two_factor
+      subject:
+        - "group:admin"
+        - "group:family"
+        - "group:friends"
     # ha./jellyfin./seerr. rules live only in the live configuration.yml.
 
 # OIDC provider (SSO for apps that support OpenID Connect, e.g. Open WebUI).
@@ -214,3 +219,21 @@ identity_providers:
         access_token_signed_response_alg: 'none'
         userinfo_signed_response_alg: 'none'
         token_endpoint_auth_method: 'client_secret_basic'
+      # DroppedNeedle (music). Plaintext secret goes in ~/HomeLab/.env as
+      # DROPPEDNEEDLE_OIDC_CLIENT_SECRET and in the app's Settings > Security.
+      - client_id: 'droppedneedle'
+        client_name: 'DroppedNeedle'
+        consent_mode: 'implicit'
+        client_secret: '$pbkdf2-sha512$REPLACE_WITH_DIGEST'
+        public: false
+        authorization_policy: 'approved'
+        claims_policy: 'default'
+        require_pkce: false
+        redirect_uris:
+          - 'https://music.ftoralesacosta.me/api/v3/auth/oidc/callback'
+        scopes: ['openid', 'profile', 'email']
+        response_types: ['code']
+        grant_types: ['authorization_code']
+        access_token_signed_response_alg: 'none'
+        userinfo_signed_response_alg: 'none'
+        token_endpoint_auth_method: 'client_secret_post'

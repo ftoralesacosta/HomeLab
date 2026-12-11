@@ -25,7 +25,7 @@ Last verified 2026-11-04: a **full** restore from Google Drive (18,819 files, 1.
 
 | Included | Excluded (rebuildable) |
 |---|---|
-| Actual Budget, Sonarr, Radarr, Lidarr, Prowlarr, Bazarr, Seerr, Bindery, Kavita, SABnzbd, qBittorrent, Jellyfin (DB, users, watch state, config), NPM (+ certs), Home Assistant, Authelia, Open WebUI, Hermes | media files, Jellyfin metadata/trickplay images, *arr cover art, logs, caches, Hermes tools |
+| Actual Budget, Sonarr, Radarr, Prowlarr, Bazarr, Seerr, Bindery, Kavita, DroppedNeedle, SABnzbd, qBittorrent, Jellyfin (DB, users, watch state, config), NPM (+ certs), Home Assistant, Authelia, Open WebUI, Hermes | media files, Jellyfin metadata/trickplay images, *arr cover art, logs, caches, Hermes tools |
 
 ## Secrets (`~/HomeLab/.env`)
 | Variable | Value |
@@ -78,7 +78,8 @@ Files land in `/tmp/data/staging/<app>/` (owned by root). To put one app back: `
 | Staging folder | Host path |
 |---|---|
 | `actual-budget` | `~/.volumes/actual-budget/data` |
-| `sonarr`, `radarr`, `lidarr`, `prowlarr`, `seerr`, `bindery`, `kavita` | `~/.volumes/<app>/config` |
+| `sonarr`, `radarr`, `prowlarr`, `seerr`, `bindery`, `kavita` | `~/.volumes/<app>/config` |
+| `droppedneedle` | `~/.volumes/droppedneedle` (config + cache) |
 | `bazarr`, `sabnzbd`, `qbittorrent`, `nginx-proxy-manager`, `home-assistant`, `authelia` | `~/.volumes/<app>` |
 | `jellyfin` | `~/.volumes/jellyfin/config` |
 | `open-webui` | docker volume `open-webui_open-webui` (`/var/lib/docker/volumes/open-webui_open-webui/_data`) |
@@ -200,12 +201,15 @@ sudo chown -R 1000:1000 /mnt/media /mnt/data
 
 **7. Copy each app's data back** using the [Staging folder → Host path](#restore) table above. The *arr apps, for example:
 ```bash
-for app in sonarr radarr lidarr prowlarr seerr bindery kavita; do
+for app in sonarr radarr prowlarr seerr bindery kavita; do
   sudo mkdir -p ~/.volumes/$app/config
   sudo cp -a /tmp/data/staging/$app/. ~/.volumes/$app/config/
 done
+# droppedneedle stages its whole folder (config + cache), not just config:
+sudo mkdir -p ~/.volumes/droppedneedle
+sudo cp -a /tmp/data/staging/droppedneedle/. ~/.volumes/droppedneedle/
 ```
-Repeat for every row you need (`bazarr`, `sabnzbd`, `qbittorrent`, `nginx-proxy-manager`, `home-assistant`, `authelia`, `jellyfin`, `actual-budget`, `open-webui`, `hermes`, `minecraft`), then fix ownership:
+Repeat for every row you need (`bazarr`, `sabnzbd`, `qbittorrent`, `nginx-proxy-manager`, `home-assistant`, `authelia`, `jellyfin`, `actual-budget`, `open-webui`, `droppedneedle`, `hermes`, `minecraft`), then fix ownership:
 ```bash
 sudo mkdir -p ~/.volumes/bindery        # must exist and be owned by 1000 before start
 sudo chown -R 1000:1000 ~/.volumes

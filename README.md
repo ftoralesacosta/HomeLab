@@ -24,7 +24,7 @@ Each web app has its own subdomain, for example `sonarr.ftoralesacosta.me`.
 | Edge | `reverse-proxy`: Nginx Proxy Manager (NPM) on 80/443, admin UI on port 81 (LAN only). `cloudflare-ddns`: keeps `ftoralesacosta.me`, `mc.` and `wiki.` on the home IP |
 | Login | `authelia` (auth.): single sign-on and 2FA. `signup` (signup.): public form to request an account |
 | AI | `open-webui` (webui.), `searxng` (web search, LAN only), `local-deep-research` (cited research reports, used from the *Deep Research* model in Open WebUI; not exposed; see [local-deep-research/README.md](local-deep-research/README.md)). Hermes agent: systemd service `hermes-gateway`, not Docker, API on 127.0.0.1:8642 |
-| Media | `jellyfin` (player). `sonarr`, `radarr`, `lidarr` (TV, movies, music), `prowlarr` + `flaresolverr` (indexers), `bazarr` (subtitles), `seerr` (family requests) |
+| Media | `jellyfin` (player). `sonarr`, `radarr` (TV, movies), `prowlarr` + `flaresolverr` (indexers), `bazarr` (subtitles), `seerr` (family requests). `droppedneedle` (music: requests, discovery, library, player) |
 | Books | `bindery` (finds and downloads books), `kavita` (reader; shared `Books` library, progress per user) |
 | Downloads | `sabnzbd` (Usenet). `qbittorrent` and `slskd` (Soulseek), both inside the `vpn` container (gluetun, ProtonVPN) |
 | Home | `homeassistant` (ha.) |
@@ -41,6 +41,7 @@ Run the commands in `~/HomeLab`.
 | Get a newer image | `docker compose pull <service> && docker compose up -d <service>` |
 | Add a subdomain | `nginx-proxy-manager/add-host.sh <name>.ftoralesacosta.me <container>:<port> [--authelia]` |
 | Add a user | `authelia/add-user.sh <user> <email> "<Name>" <group>` |
+| Add an OIDC app | `authelia/add-oidc-client.sh <client_id> <Name> <redirect_uri> [policy]` |
 | Approve a signup | `authelia/approve-user.sh <user> [family\|friends]` |
 | Run the backup now | `backup/backup.sh` (status: `cat backup/logs/last-status.json`) |
 | See every scheduled job | `crontab -l`, and the [task tables](#scheduled-and-background-tasks) below |
@@ -119,7 +120,8 @@ These live in each app's database, not in this repo. Change them in the app's UI
 | Seerr | Jellyfin recently added: every 5 min · full scan 03:00 · Radarr 04:00 · Sonarr 04:30 · availability 05:00 · download sync every minute |
 | Bindery | Metadata refresh hourly, library scan, search for wanted books (13 jobs) |
 | Kavita | Library scan, backup and cleanup tasks, daily (Settings → Tasks) |
-| Sonarr, Radarr, Lidarr, Prowlarr, Bazarr | Their usual tasks: RSS sync, refresh, indexer sync, housekeeping (System → Tasks) |
+| Sonarr, Radarr, Prowlarr, Bazarr | Their usual tasks: RSS sync, refresh, indexer sync, housekeeping (System → Tasks) |
+| DroppedNeedle | Library scans and provider metadata refreshes (Settings → Library) |
 | Jellyfin | Library scans, trickplay and image extraction (Dashboard → Scheduled Tasks) |
 
 ### 4. Host and router
@@ -177,7 +179,7 @@ login. Gated apps need a second factor (TOTP or security key). Details: [autheli
 |---|---|
 | `admin` | Everything |
 | `family` | Media and book apps, Open WebUI, Wikipedia |
-| `friends` | Open WebUI and Wikipedia |
+| `friends` | Open WebUI, Wikipedia and music (DroppedNeedle) |
 | `pending` | Nothing. New signups wait here until I approve them |
 
 | App | How it logs in | Who |
@@ -185,7 +187,7 @@ login. Gated apps need a second factor (TOTP or security key). Details: [autheli
 | Home Assistant | Gate, then HA's own login (HA cannot trust a proxy login). The companion app uses HA tokens on `/api/` and `/auth/token` | admin |
 | SABnzbd, qBittorrent, slskd | Gate. Their own logins are off: SABnzbd has no user name, qBittorrent skips its login for `proxy-net` (`WebUI\AuthSubnetWhitelist=172.23.0.0/16`), slskd auth is off | admin |
 | receipts. | Gate | admin |
-| *arr apps | Gate. `/api` skips the gate for API-key clients | admin, family |
+| Sonarr, Radarr, Prowlarr | Gate. `/api` skips the gate for API-key clients | admin, family |
 | Bazarr | Gate. Its own login is off (`auth.type: null` in its `config.yaml`) | admin, family |
 | Bindery | Gate. Bindery takes the user name from the gate | admin, family |
 | Kiwix (wiki.) | Gate, password only (`one_factor`) | admin, family, friends |
@@ -193,6 +195,7 @@ login. Gated apps need a second factor (TOTP or security key). Details: [autheli
 | Jellyfin | No gate. Its own login form; a plugin checks the password against Authelia | admin, family |
 | Open WebUI | OIDC ("Continue with Authelia"); the account is created as a normal *user*. Its *Deep Research* model (admins) uses Local Deep Research with a service account, so LDR needs no login of its own | admin, family, friends |
 | Kavita | OIDC with auto-login (client `kavita`, policy `media`). The first login creates the account with roles Login, Bookmark, Download and the shared `Books` library. Authelia shows a consent screen on each fresh login, because Kavita always requests `offline_access` | admin, family |
+| DroppedNeedle | OIDC ("Continue with Authelia"; client `droppedneedle`, policy `approved`). The first sign-in creates a *User* account, whose requests wait for approval; an admin curates the library and makes accounts *Trusted* | admin, family, friends |
 | Actual | OIDC (client `actual-budget`, policy `admin_only`). `ACTUAL_USER_CREATION_MODE=login` creates the Actual user on the first login (role *basic*); share budget files with them in Actual | admin |
 | Steam (steam.) | Gate. Selkies has no login of its own (`CUSTOM_USER`/`PASSWORD` are unset on purpose), so the Authelia gate is the only login. NPM host uses the `steam.conf` snippet (long WebSocket timeouts) | admin |
 
@@ -237,9 +240,9 @@ To change a secret:
 
 | Client | How it connects | Used by |
 |---|---|---|
-| SABnzbd | Directly. Finished files go to `/media/usenet/complete/<category>` | Sonarr, Radarr, Lidarr, Bindery (`books`) |
-| qBittorrent | Inside the `vpn` container (gluetun, ProtonVPN WireGuard, Amsterdam, forwarded port), so all torrent traffic uses the VPN. Saves to `/downloads/<category>` | Sonarr, Radarr, Lidarr, Bindery (`books` → `/downloads/books`) |
-| slskd | Same VPN namespace, web UI at `vpn-gateway:5030` | Lidarr (Soulseek plugin) |
+| SABnzbd | Directly. Finished files go to `/media/usenet/complete/<category>` | Sonarr, Radarr, Bindery (`books`) |
+| qBittorrent | Inside the `vpn` container (gluetun, ProtonVPN WireGuard, Amsterdam, forwarded port), so all torrent traffic uses the VPN. Saves to `/downloads/<category>` | Sonarr, Radarr, Bindery (`books` → `/downloads/books`) |
+| slskd | Same VPN namespace, web UI at `vpn-gateway:5030`; completions go to `/downloads` (host `/mnt/media/slskd`, next to the library) | DroppedNeedle (Soulseek) |
 
 Prowlarr holds the indexers and syncs them to the *arr apps; Bindery pulls them from Prowlarr
 (`Settings → Prowlarr`). Bindery's root folders are `/media/Books` (served by Kavita) and `/media/Audiobooks`.
@@ -272,6 +275,7 @@ Debian security updates install automatically, without reboots. Other updates ar
 - [backup/README.md](backup/README.md): nightly backup to the second NVMe and Google Drive, and restore
 - [ActualBudget/README.md](ActualBudget/README.md): budget jobs, receipt pages, scripts
 - [kiwix/README.md](kiwix/README.md): offline Wikipedia, content and updates
+- [droppedneedle/README.md](droppedneedle/README.md): music requests, library and player (replaced Lidarr)
 - [local-deep-research/README.md](local-deep-research/README.md): research engine, service account, model choice
 - [open-webui/functions/README.md](open-webui/functions/README.md): the Deep Research model (Open WebUI function), valves
 - [HomeAssistant/README.md](HomeAssistant/README.md): config files, debug logging

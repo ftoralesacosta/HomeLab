@@ -1,0 +1,135 @@
+# DroppedNeedle (music)
+
+Self-hosted **music requests, discovery, library and player** — https://music.ftoralesacosta.me.
+It **replaced Lidarr**: it keeps its own library engine (scan, tag, fingerprint, organize),
+has a request + approval queue for other people, and a web player. It never joins a P2P
+network itself: it drives the **slskd** you already run over slskd's HTTP API and files the
+finished downloads into the music library. Subsonic and Jellyfin apps (Symfonium, Finamp,
+Feishin…) can play the same library.
+
+- Image: `droppedneedle/droppedneedle:latest` (AGPL-3.0, currently v3.1.x). Pin a version tag
+  such as `:v3.1.0` in compose instead of `:latest` if you prefer no surprise updates.
+- Compose service `droppedneedle`: on `proxy-net` only (no host port); NPM proxies
+  `music.ftoralesacosta.me` → `droppedneedle:8688`. Login is **OIDC via Authelia**
+  (client `droppedneedle`), so the NPM host has **no** Authelia gate.
+
+## Paths
+
+| Host | In container | What |
+|---|---|---|
+| `${DOCKERDIR}/droppedneedle/config` | `/app/config` | `data_enc.key` — keep it, it seals stored secrets |
+| `${DOCKERDIR}/droppedneedle/cache` | `/app/cache` | database, its backups, cover/metadata cache |
+| `${DOCKERDIR}/droppedneedle/plugins` | `/app/plugins` | installed plugins |
+| `${DOCKERDIR}/droppedneedle/imports` | `/app/imports` | drop-import uploads waiting for a match |
+| `/mnt/media` | `/data` | shared parent: library `/data/Music` **and** completions `/data/slskd` |
+| `/mnt/media/Music` | `/data/Music` | the library (also mounted read-only into slskd to share) |
+| `/mnt/media/slskd` | `/data/slskd` (slskd: `/downloads`) | slskd's finished downloads |
+
+One `/data` mount on purpose: the library and slskd's completions are the same filesystem, so a
+finished download is **moved** into the library, not copied across disks. The upshot is that
+DroppedNeedle can see all of `/mnt/media`; it only reads/writes the paths you configure under
+Settings → Library.
+
+`slskd` is reached at `http://vpn-gateway:5030` (it shares gluetun's namespace) with the API key
+in `.env` (`SLSKD_API_KEY`). Its own login is off — Authelia/NPM is the only login.
+
+## One-time setup (live steps)
+
+The repo already has the compose service, `.env.example`, the Authelia OIDC client template and
+backup entry. These steps are the live part; run them in `~/HomeLab`.
+
+### 1. Folders (done)
+
+`/mnt/media/slskd` and `${DOCKERDIR}/droppedneedle/{config,cache,plugins,imports}` exist and are
+owned by `1000:1000`. (`.volumes` is root-owned; recreate with a throwaway root container if lost —
+do **not** use `sudo install` if you want them `1000:1000`.)
+
+### 2. Authelia OIDC client
+
+One step: the helper generates the secret and its PBKDF2 digest, inserts the client into
+`authelia/configuration.yml`, records the secret in `.env` as
+`DROPPEDNEEDLE_OIDC_CLIENT_SECRET`, validates the config and restarts Authelia.
+
+```bash
+cd ~/HomeLab
+authelia/add-oidc-client.sh droppedneedle DroppedNeedle \
+  https://music.ftoralesacosta.me/api/v3/auth/oidc/callback approved
+```
+
+It prints the client secret once at the end — that is what you paste into the app in step 4.
+`approved` lets **admin, family and friends** in; pass `media` instead for admin+family only
+(and change `authorization_policy` in `authelia/configuration.example.yml` to match).
+`--dry-run` previews without changing anything. The plaintext secret also lands in `.env`
+(mode 600); the PBKDF2 digest — never the secret — is what Authelia stores.
+
+> A bad `authelia/configuration.yml` stops Authelia at start and locks every app out. The
+> helper validates the file *before* restarting, so this is safe to run.
+
+### 3. DNS and reverse proxy
+
+Add a **proxied** `music` A/CNAME record for `ftoralesacosta.me` in Cloudflare (like the other
+subdomains), then create the host — **no `--authelia`**, OIDC handles the login:
+
+```bash
+nginx-proxy-manager/add-host.sh music.ftoralesacosta.me droppedneedle:8688
+nginx-proxy-manager/add-host.sh --delete lidarr.ftoralesacosta.me   # Lidarr is going away
+```
+
+### 4. Start the app
+
+```bash
+docker compose up -d droppedneedle
+```
+
+Open `https://music.ftoralesacosta.me` (or `ssh -L 8688:droppedneedle:8688`, harder). First run:
+
+1. **Create the admin account** (the first account is always Admin). Keep a local password on
+   this one account so you can still get in if Authelia is down.
+2. **Settings → Library**: add root `/data/Music`, save, then **Scan for changes**. It only
+   reads and identifies, it does not rename or retag anything yet.
+3. **Settings → Download Client → slskd**: URL `http://vpn-gateway:5030`, API key = `SLSKD_API_KEY`
+   from `.env`, **Test connection**, Save, then **enable** the client.
+4. **Settings → Security**: enter issuer `https://auth.ftoralesacosta.me`, client ID
+   `droppedneedle`, the secret printed in step 2, and redirect URI
+   `https://music.ftoralesacosta.me/api/v3/auth/oidc/callback`. **Test**, switch it on, Save.
+   Optionally turn on "Go straight to SSO".
+
+### 5. Bring across your Lidarr artists (do this while Lidarr still runs)
+
+Settings → Lidarr Import: address `http://lidarr:8686`, API key from Lidarr
+(Settings → General → Security). Ticked artists become follows; DroppedNeedle only reads Lidarr.
+
+### 6. Remove Lidarr and repoint slskd
+
+Once DroppedNeedle has the artists, the library scans and a request works end to end:
+
+```bash
+docker compose rm -sf lidarr                 # stops + deletes the container (config stays in $V/lidarr)
+docker compose up -d slskd                   # picks up the new /mnt/media/slskd mount
+```
+
+`slskd` now writes completions to `/mnt/media/slskd` (`SLSKD_DOWNLOADS_DIR=/downloads`). Any
+in-flight downloads under the old `/mnt/data/Downloads/slskd` finish there and are ignored; move
+anything you still want into `/mnt/media/slskd`. Lidarr's config is kept at `${DOCKERDIR}/lidarr`
+in case you want it back.
+
+Optional cleanup: `authelia/configuration.yml` still lists `lidarr.ftoralesacosta.me` in
+`access_control`. With the NPM host deleted it is a dead rule; remove those lines and restart
+Authelia if you want them gone.
+
+## Updating / backups
+
+- Update: `docker compose pull droppedneedle && docker compose up -d droppedneedle`. It writes a
+  verified database backup before any schema change.
+- Backups: `backup/backup.sh` stages `${DOCKERDIR}/droppedneedle` nightly (skipping the
+  regenerable `metadata-cache.db`). Keep `config/data_enc.key` with the backups.
+
+## Rollback
+
+```bash
+docker compose rm -sf droppedneedle
+git checkout docker-compose.yml README.md backup/backup.sh \
+  authelia/configuration.example.yml authelia/README.md   # discard the edits
+docker compose up -d                                        # Lidarr comes back (config untouched)
+# Authelia: remove the client block from authelia/configuration.yml and restart it.
+```
