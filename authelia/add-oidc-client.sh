@@ -19,7 +19,8 @@
 #
 # The secret lands in ../.env as <CLIENT_ID>_OIDC_CLIENT_SECRET (also printed once
 # at the end - paste it into the app). Existing clients and env vars are never
-# overwritten. Authelia is restarted only after the config validates.
+# overwritten. The new config is validated before it replaces configuration.yml (the
+# old one is kept as configuration.yml.bak-oidc-*); on failure nothing is changed.
 set -euo pipefail
 DRY=0; AUTH=basic
 while [ $# -gt 0 ]; do
@@ -53,9 +54,11 @@ SECRET=$(docker run --rm "$IMG" authelia crypto rand --length 64 --charset alpha
 DIGEST=$(docker run --rm "$IMG" authelia crypto hash generate pbkdf2 --variant sha512 --password "$SECRET" | sed -n 's/^Digest: //p')
 [[ $DIGEST == '$pbkdf2-sha512$'* ]] || { echo "digest generation failed"; exit 1; }
 
+CAND="$D/.configuration.candidate.yml"
+trap 'rm -f "$CAND"' EXIT
 CID="$CID" NAME="$NAME" REDIR="$REDIR" POLICY="$POLICY" DIGEST="$DIGEST" \
-F="$F" ENVF="$ENVF" ENVVAR="$ENVVAR" SECRET="$SECRET" DRY="$DRY" AUTH="$AUTH" python3 - <<'EOF'
-import os, re, sys, tempfile
+F="$F" CAND="$CAND" ENVVAR="$ENVVAR" DRY="$DRY" AUTH="$AUTH" python3 - <<'EOF'
+import os, re, sys
 cid, nm, redir, pol, dig, f = (os.environ[k] for k in ("CID","NAME","REDIR","POLICY","DIGEST","F"))
 s = open(f).read()
 if f"client_id: '{cid}'" in s:
@@ -84,12 +87,27 @@ if os.environ["DRY"] == "1":
     sys.exit(0)
 s2, n = re.subn(r"(?m)^(    clients:\n)", r"\1" + block, s, count=1)
 assert n == 1, "anchor '    clients:' not found in " + f
-mode = os.stat(f).st_mode & 0o777
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(f) or ".", prefix=".configuration.")
+cand = os.environ["CAND"]
+fd = os.open(cand, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, os.stat(f).st_mode & 0o777)
 with os.fdopen(fd, "w") as fh:
     fh.write(s2)
-os.chmod(tmp, mode)
-os.replace(tmp, f)
+print("Prepared client '%s' (policy '%s', %s)" % (cid, pol, os.environ["AUTH"]))
+EOF
+[ $DRY = 1 ] && exit 0
+
+# Validate the candidate BEFORE it replaces the live config: a bad configuration.yml
+# stops Authelia at its next start and locks every app out.
+echo "Validating config..."
+if ! docker run --rm -e AUTHELIA_NOTIFIER_SMTP_PASSWORD=x \
+  -v "$CAND:/config/configuration.yml:ro" -v "$D/users:/config/users:ro" \
+  "$IMG" authelia validate-config --config /config/configuration.yml; then
+  echo "Validation FAILED - $F and ../.env left unchanged."; exit 1
+fi
+cp -p "$F" "$F.bak-oidc-$CID-$(date +%Y%m%d-%H%M%S)"
+mv "$CAND" "$F"
+
+ENVF="$ENVF" ENVVAR="$ENVVAR" SECRET="$SECRET" python3 - <<'EOF'
+import os
 envf, var = os.environ["ENVF"], os.environ["ENVVAR"]
 if os.path.exists(envf):
     env = open(envf).read()
@@ -98,14 +116,8 @@ if os.path.exists(envf):
     else:
         with open(envf, "a") as fh:
             fh.write(("\n" if not env.endswith("\n") else "") + "%s=%s\n" % (var, os.environ["SECRET"]))
-print("OK: inserted client '%s' (policy '%s', %s) into %s" % (cid, pol, os.environ["AUTH"], f))
 EOF
-[ $DRY = 1 ] && exit 0
-
-echo "Validating config..."
-docker run --rm -e AUTHELIA_NOTIFIER_SMTP_PASSWORD=x \
-  -v "$F:/config/configuration.yml:ro" -v "$D/users:/config/users:ro" \
-  "$IMG" authelia validate-config --config /config/configuration.yml
+echo "OK: client '$CID' written to $F (previous version kept as $F.bak-oidc-$CID-*)"
 echo "Restarting Authelia..."
 docker restart authelia >/dev/null
 cat <<EOF
