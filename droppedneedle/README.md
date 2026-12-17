@@ -37,6 +37,60 @@ Settings → Library.
 `slskd` is reached at `http://vpn-gateway:5030` (it shares gluetun's namespace) with the API key
 in `.env` (`SLSKD_API_KEY`). Its own login is off — Authelia/NPM is the only login.
 
+## Uploading music (the limits)
+
+The web "drop import" (`POST /api/v3/import/uploads`) takes audio files or `.zip` archives,
+**at most 25 per drop and 8 GB in all**. Two proxies sit in front of it, and each caps the body
+size differently:
+
+- **Cloudflare** (public `music.ftoralesacosta.me` is proxied) rejects request bodies over
+  **100 MB** with a `413`, before the request ever reaches NPM. The app reports that as
+  *"A proxy refused the upload as too large. Raise its upload limit."* — and it is the one limit
+  that cannot be raised on a non-Enterprise Cloudflare plan.
+- **NPM** raises the limit for this one host: host 28's Advanced config is
+  `client_max_body_size 9g;` + `include /snippets/authelia.conf;`, which covers the app's 8 GB.
+  The 2000m default in `/etc/nginx/nginx.conf` stays for every other host.
+
+So **at home** the router's DNS sends `music.ftoralesacosta.me` → 192.168.4.51, uploads hit NPM
+directly and can reach the full 8 GB. **Away from home** the 100 MB Cloudflare cap still applies;
+for a big batch, copy the music to the server instead of uploading it (below).
+
+Reproduce this host's Advanced config with:
+
+```bash
+nginx-proxy-manager/add-host.sh music.ftoralesacosta.me droppedneedle:8688 --update \
+  --advanced 'client_max_body_size 9g;
+include /snippets/authelia.conf;'
+```
+
+### Big batches: the import folder
+
+`Settings → Library → import folder` watches an absolute server path (e.g. `/data/import` =
+host `/mnt/media/import`) and imports music copied there, then empties it. Because it reads the
+filesystem, it has no HTTP, Cloudflare or drop-size limit — the way to ingest a real library.
+It must not overlap the library (`/data/Music`), the download client or the app folders.
+
+### WAV files carry no tags
+
+DroppedNeedle cannot write tags into `.wav` files — it says so per file: *"Tags cannot be
+written to WAV files, so only the file's path is managed."* Untagged WAVs still import and
+match an album fine, but with no tags to store the app shows **filename-derived titles** and
+track number `0`, and any tag write is a no-op. So a WAV drop is filed by path only; it never
+gets `title`/`artist`/`track` tags.
+
+To get proper tags, supply a taggable format — transcode lossless WAV → FLAC first:
+
+```bash
+# in the droppedneedle (or jellyfin) container, as uid 1000
+ffmpeg -i in.wav -map_metadata -1 -c:a flac -compression_level 8 \
+  -metadata TITLE="…" -metadata ARTIST="…" -metadata ALBUM="…" \
+  -metadata TRACKNUMBER=… -metadata MUSICBRAINZ_ALBUMID="…" out.flac
+```
+
+DroppedNeedle accepts FLAC tags (and embeds cover art). Note the app image's `ffmpeg` is a
+**minimal** build with no image support — when you also need to embed cover art, use the
+jellyfin container's full build, `/usr/lib/jellyfin-ffmpeg/ffmpeg`.
+
 ## One-time setup (live steps)
 
 The repo already has the compose service, `.env.example`, the Authelia OIDC client template and

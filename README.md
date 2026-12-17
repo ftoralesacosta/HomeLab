@@ -270,7 +270,7 @@ Prowlarr holds the indexers and syncs them to the *arr apps; Bindery pulls them 
 | Server | 192.168.4.51 on the cable `eno0` (Intel, 1 Gbit/s; static, `/etc/network/interfaces.d/eno0`). Wi-Fi `wlp130s0` is backup only: 192.168.4.52, default route metric 600. Set up by [server/setup-wired.sh](server/setup-wired.sh) (undo: `sudo bash server/setup-wired.sh --revert`). `enp129s0` is unused |
 | Port forwards | TCP 22 (SSH), 80 + 443 (NPM), 25565 (Minecraft) |
 | DNS | Subdomains go through the Cloudflare proxy. `ftoralesacosta.me` and `mc.` are DNS-only, because Minecraft is not HTTP. `cloudflare-ddns` keeps `@`, `mc.` and `wiki.` current |
-| Jellyfin at home | The router's DNS sends `jellyfin.ftoralesacosta.me` to 192.168.4.51, so media stays on the LAN |
+| LAN DNS overrides | The router's dnsmasq sends `jellyfin.` and `music.` to 192.168.4.51 (AAAA → `::`), so Jellyfin media and DroppedNeedle uploads stay on the LAN and skip Cloudflare (whose 100 MB upload cap would otherwise reject them) |
 | Disks | `/` 256 GB NVMe (OS) · `/mnt/data` 2 TB NVMe (downloads, backups, Kiwix) · `/mnt/media` 14 TB HDD (media library) |
 
 Security: SSH accepts keys only, with no root login. fail2ban bans repeated failures (never the LAN).
