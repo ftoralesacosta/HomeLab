@@ -100,28 +100,64 @@ Open `https://music.ftoralesacosta.me` (or `ssh -L 8688:droppedneedle:8688`, har
    Then turn on "Go straight to SSO". The Authelia client needs
    `token_endpoint_auth_method: client_secret_post` (the app does not send `client_secret_basic`).
 
-### 5. Bring across your Lidarr artists (do this while Lidarr still runs)
+### 5. Add your artists
 
-Settings → Lidarr Import: address `http://lidarr:8686`, API key from Lidarr
-(Settings → General → Security). Ticked artists become follows; DroppedNeedle only reads Lidarr.
+Search / Discover → **Follow**. No Lidarr import: Lidarr is already gone and its artists were
+re-added by hand (there were only two). If you ever *do* want the import, the app has a
+Settings → Lidarr Import page that reads a running Lidarr — but it is not part of this setup.
 
-### 6. Remove Lidarr and repoint slskd
+### 6. Lidarr removal and the slskd mount (done)
 
-Once DroppedNeedle has the artists, the library scans and a request works end to end:
+Lidarr's container is already removed and slskd already uses the shared filesystem:
 
 ```bash
-docker compose rm -sf lidarr                 # stops + deletes the container (config stays in $V/lidarr)
-docker compose up -d slskd                   # picks up the new /mnt/media/slskd mount
+docker compose rm -sf lidarr                 # already done; config stays in $DOCKERDIR/lidarr
+docker compose up -d slskd                   # already done; /mnt/media/slskd is mounted
 ```
 
-`slskd` now writes completions to `/mnt/media/slskd` (`SLSKD_DOWNLOADS_DIR=/downloads`). Any
-in-flight downloads under the old `/mnt/data/Downloads/slskd` finish there and are ignored; move
-anything you still want into `/mnt/media/slskd`. Lidarr's config is kept at `${DOCKERDIR}/lidarr`
-in case you want it back.
+`slskd` now writes completions to `/mnt/media/slskd` (`SLSKD_DOWNLOADS_DIR=/downloads`), the same
+filesystem as the library, so imports are moves not copies. Any in-flight downloads under the old
+`/mnt/data/Downloads/slskd` finish there and are ignored; move anything you still want into
+`/mnt/media/slskd`. Lidarr's config is kept at `${DOCKERDIR}/lidarr` in case you want it back.
 
 Optional cleanup: `authelia/configuration.yml` still lists `lidarr.ftoralesacosta.me` in
 `access_control`. With the NPM host deleted it is a dead rule; remove those lines and restart
 Authelia if you want them gone.
+
+## Roles and new users
+
+Logins are Authelia-only: there is no per-person DroppedNeedle account to create. When someone
+signs in through Authelia for the first time, DroppedNeedle **auto-provisions** their account (no
+password, no registration). Each person still gets an internal account object so roles, their
+request history and playlists can hang off it — but they never manage it.
+
+There is **no setting to make SSO-created accounts start as `trusted`** (verified against the
+running app: the OIDC settings only cover issuer, client id/secret, scopes and "Go straight to
+SSO", and the account-create default is `user`). So a new sign-in lands as `user`, whose requests
+wait in the approval queue.
+
+| Role | Requests | Admin powers |
+|---|---|---|
+| `user` | wait for your approval | none |
+| `trusted` | start immediately | library curation only — no settings/users |
+| `admin` | start immediately | everything |
+
+Making someone **Trusted** is done in the app's own web UI (no scripts, admin login required):
+
+1. Open the app and go to **Settings → Users** — the account list (including the ones auto-created
+   on a first sign-in).
+2. Select the person and set their role to **Trusted** (a per-account toggle). One click per
+   person, once.
+
+This household wants everyone **Trusted** (no approval queue, minimal admin work), so each new
+person is made Trusted this way once, then you never touch them again. Two related options:
+
+- **Reachable only by the right people:** who may even reach the login is decided by **Authelia**
+  (the OIDC client policy — `approved` = admin/family/friends), not by DroppedNeedle.
+- **Zero-touch first sign-in:** instead of waiting for someone to sign in, **Settings → Users →
+  create** the account with their **Authelia email** and role **Trusted**; Authelia asserts a
+  verified email, so their first sign-in links into it and they are already Trusted. Admin-side
+  creation requires an initial password, so the one-click route above is usually less work.
 
 ## Updating / backups
 
