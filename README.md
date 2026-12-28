@@ -135,7 +135,6 @@ These live in each app's database, not in this repo. Change them in the app's UI
 | `smartd` | always | Watches disk SMART health |
 | `hermes-env.service` | at boot, before Hermes | Copies Hermes's two keys from `.env` into root-only `/run/hermes-gateway.env` ([systemd/](systemd/)) |
 | `hermes-gateway.service` | always (`Restart=always`) | Hermes agent API on 127.0.0.1:8642, user `hermes` |
-| `homelab-netfailover.service` | always, before Docker (`Restart=always`) | Keeps 192.168.4.51 on whichever link works: `eno0` → `enp129s0` → Wi-Fi. See [Cable and Wi-Fi failover](#cable-and-wi-fi-failover) |
 | Router: `/etc/init.d/gpon-stick` | always | Keeps the fiber stick's link up: forces autoneg off every 5 s and sends a 1/s keepalive ping. See [OpenWRT-BPI_R4/README.md](OpenWRT-BPI_R4/README.md) |
 
 `systemctl list-timers` lists the host timers.
@@ -260,7 +259,7 @@ Prowlarr holds the indexers and syncs them to the *arr apps; Bindery pulls them 
 | All torrents stay at "downloading metadata", but the VPN has web access | The VPN server does not allow P2P (for example New York) | Keep `SERVER_CITIES` on a P2P city. We use Amsterdam |
 | Seeds are visible, but 0 B/s | qBittorrent is still bound to `lo` after a VPN drop | The VPN up-command fixes this by itself. Check `/api/v2/app/preferences`: `current_network_interface` must be `""` |
 | One magnet stays at "downloading metadata" for 10+ minutes | DHT through the VPN is unreliable | Get the file with `curl -A "Mozilla/5.0" -o /tmp/x.torrent "https://itorrents.org/torrent/<INFOHASH>.torrent"` and add it to qBittorrent (category `tv-sonarr`). Sonarr and Radarr are not affected |
-| Every download tops out around 10–14 MB/s | Was the server's Wi-Fi link (~50–110 Mbit/s); fixed 2026-11-30 by the cable (~280 Mbit/s down, ~190 up measured) | Check `sudo homelab-netfailover --status`: 192.168.4.51 should be on `eno0` or `enp129s0`, not `wlp130s0` (= no cable, running on the Wi-Fi backup). See [Network](#network) |
+| Every download tops out around 10–14 MB/s | Was the server's Wi-Fi link (~50–110 Mbit/s); fixed 2026-11-30 by the cable (~280 Mbit/s down, ~190 up measured) | Check `ip route get 1.1.1.1` says `dev bond0`, not `wlp130s0` (= no cable, running on the Wi-Fi backup). See [Network](#network) |
 
 ## Network
 
@@ -268,7 +267,7 @@ Prowlarr holds the indexers and syncs them to the *arr apps; Bindery pulls them 
 |---|---|
 | Internet | Verizon Fios through a GPON SFP stick in the router (no Verizon ONT or router) |
 | Router | Banana Pi BPI-R4, OpenWrt 25.12, 192.168.4.1. Away: `ssh -L 8443:192.168.4.1:443 fernando@ftoralesacosta.me`, then https://localhost:8443 |
-| Server | 192.168.4.51 follows whichever link works: cable in `eno0` (Intel, 1 Gbit/s) → cable in `enp129s0` (Realtek, the other port) → Wi-Fi `wlp130s0`. Wi-Fi always also has its own 192.168.4.52 (`debian_wifi`), default route metric 600. Static addresses, outside the router's DHCP pool (.100–.249), so no DHCP reservation is needed. See [Cable and Wi-Fi failover](#cable-and-wi-fi-failover) |
+| Server | 192.168.4.51 on `bond0`: both Ethernet ports bonded, so a cable in either one works (`eno0` Intel 1 GbE preferred, `enp129s0` Realtek 2.5 GbE). Wi-Fi `wlp130s0`: 192.168.4.52 (`debian_wifi`), default route metric 600, takes over when there is no cable. Static addresses, outside the router's DHCP pool (.100–.249), so no DHCP reservation is needed. See [Cable and Wi-Fi failover](#cable-and-wi-fi-failover) |
 | Port forwards | TCP 22 (SSH), 80 + 443 (NPM), 25565 (Minecraft) |
 | DNS | Subdomains go through the Cloudflare proxy. `ftoralesacosta.me` and `mc.` are DNS-only, because Minecraft is not HTTP. `cloudflare-ddns` keeps `@`, `mc.` and `wiki.` current |
 | LAN DNS overrides | The router's dnsmasq sends `jellyfin.` and `music.` to 192.168.4.51 (AAAA → `::`), so Jellyfin media and DroppedNeedle uploads stay on the LAN and skip Cloudflare (whose 100 MB upload cap would otherwise reject them) |
@@ -276,26 +275,25 @@ Prowlarr holds the indexers and syncs them to the *arr apps; Bindery pulls them 
 
 ### Cable and Wi-Fi failover
 
-Either Ethernet port works, and with no cable at all Wi-Fi takes over 192.168.4.51, so the port
-forwards, `ssh debian` (ftoralesacosta.me) and everything bound to .51 keep working.
+- **Either Ethernet port works.** `eno0` (Intel, 1 GbE) and `enp129s0` (Realtek, 2.5 GbE) are bonded
+  as `bond0` (kernel bonding, `active-backup`, `bond-primary eno0`, `miimon 100`) with 192.168.4.51 and
+  eno0's MAC, in `/etc/network/interfaces.d/wired`. Only one port carries traffic, so the different
+  speeds don't matter (the router's LAN ports are 1 GbE anyway). Moving the cable: ~0.1 s.
+- **No cable at all: Wi-Fi.** `wlp130s0` always has its own 192.168.4.52 (default route metric 600,
+  `/etc/network/interfaces`). `ignore_routes_with_linkdown=1` makes the kernel ignore bond0's routes
+  when it has no carrier, so everything goes over Wi-Fi. Reach the server at 192.168.4.52
+  (`debian_wifi`) from the LAN; the port forwards and ftoralesacosta.me point at .51, so they are down
+  until a cable is back.
+- `/etc/sysctl.d/60-wired-and-wifi.conf`: `arp_ignore=1` / `arp_announce=2` (each address answers only
+  on its own interface) and `ignore_routes_with_linkdown=1`.
+- Status: `cat /proc/net/bonding/bond0` (active port, link per port) · `ip route` (default via bond0).
+- Installed by [server/setup-bond.sh](server/setup-bond.sh) (needs `ifenslave`; auto-reverts unless you
+  `touch /tmp/bond-ok` from a new login within 3 min). Undo: `--revert`.
 
-- `eno0` and `enp129s0` are link-up only (`/etc/network/interfaces.d/wired`, `inet manual`).
-  Wi-Fi keeps its static 192.168.4.52 stanza in `/etc/network/interfaces`.
-- [`homelab-netfailover.service`](server/homelab-netfailover) checks the carriers every 2 s and moves
-  192.168.4.51 + the default route (metric 100) to the first working link, then sends a gratuitous
-  ARP so the router follows at once. Moving back to a newly plugged cable waits ~4 s (plugging flaps).
-  Open SSH sessions freeze for a few seconds during a move, then continue. IPv4 only.
-- `/etc/sysctl.d/60-wired-and-wifi.conf`: `arp_ignore=1` / `arp_announce=2` (each address answers
-  only on the interface that holds it) and `ignore_routes_with_linkdown=1` (routes on an unplugged
-  port are never used).
-- Status: `sudo homelab-netfailover --status` · moves: `journalctl -u homelab-netfailover`
-- Install: `sudo bash server/setup-failover.sh` (auto-reverts unless you `touch /tmp/failover-ok`
-  from a new login within 3 min). Test: `--selftest` (takes `eno0` down for 60 s). Undo: `--revert`.
-
-Why: the old [server/setup-wired.sh](server/setup-wired.sh) (superseded 2026-12-28) gave `eno0` a
-static address + gateway. With the cable unplugged or in the other port, Linux kept .51, the LAN
-route and the metric-0 default route on the dead port, so every reply (even to Wi-Fi's .52) went
-into it, and with `arp_ignore=1` nobody answered for .51 over Wi-Fi: the server was unreachable.
+Why: the old [server/setup-wired.sh](server/setup-wired.sh) (superseded 2026-12-28) gave only `eno0` a
+static address + gateway, and ifupdown never looks at the cable again. With the cable unplugged or in
+the other port, Linux kept .51, the LAN route and the default route on the dead port, so every reply
+(even to Wi-Fi's .52) went into it: the server was unreachable even though Wi-Fi was connected.
 
 Security: SSH accepts keys only, with no root login. fail2ban bans repeated failures (never the LAN).
 Debian security updates install automatically, without reboots. Other updates are manual.

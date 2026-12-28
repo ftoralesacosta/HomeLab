@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SUPERSEDED 2026-12-28 by setup-failover.sh (either cable port + real Wi-Fi failover). Kept for history; do not run.
+# SUPERSEDED 2026-12-28 by setup-bond.sh (both Ethernet ports bonded + Wi-Fi backup on .52). Kept for history; do not run.
 # Its static eno0 config made the server unreachable whenever eno0 had no cable (see README, Cable and Wi-Fi failover).
 # Make the cable (eno0, Intel 1 Gbit/s -> router) the server's main connection; Wi-Fi stays as backup.
 #   Wired : 192.168.4.51 (same address as before: port forwards, SearXNG, docs unchanged)
