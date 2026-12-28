@@ -288,6 +288,13 @@ Prowlarr holds the indexers and syncs them to the *arr apps; Bindery pulls them 
 - `/etc/sysctl.d/60-wired-and-wifi.conf`: `arp_ignore=1` / `arp_announce=2` (each address answers only
   on its own interface) and `ignore_routes_with_linkdown=1`.
 - Status: `cat /proc/net/bonding/bond0` (active port, link per port) · `ip route` (default via bond0).
+- Test "no cable" (works remotely, the 2222 forward reaches the server over Wi-Fi):
+  `sudo systemd-run --unit=nocable-test sh -c 'ip link set eno0 down; sleep 90; ip link set eno0 up'`,
+  then `ssh -p 2222 fernando@ftoralesacosta.me` should work while port 22 is down. Runs as a systemd unit
+  (not `sudo … &`, which stops at the password prompt) so eno0 comes back even if SSH drops.
+  **Passed 2026-12-28:** bond0 lost carrier → traffic moved to Wi-Fi (`ip route get 1.1.1.1` = `dev
+  wlp130s0`), internet kept working, SSH in via 2222/.52; eno0 back → bond0 active again in ~3 s.
+  Not yet tried physically: cable in `enp129s0` (should show `Currently Active Slave: enp129s0`).
 - Installed by [server/setup-bond.sh](server/setup-bond.sh) (needs `ifenslave`; auto-reverts unless you
   `touch /tmp/bond-ok` from a new login within 3 min). Undo: `--revert`.
 
