@@ -268,7 +268,7 @@ Prowlarr holds the indexers and syncs them to the *arr apps; Bindery pulls them 
 | Internet | Verizon Fios through a GPON SFP stick in the router (no Verizon ONT or router) |
 | Router | Banana Pi BPI-R4, OpenWrt 25.12, 192.168.4.1. Away: `ssh -L 8443:192.168.4.1:443 fernando@ftoralesacosta.me`, then https://localhost:8443 |
 | Server | 192.168.4.51 on `bond0`: both Ethernet ports bonded, so a cable in either one works (`eno0` Intel 1 GbE preferred, `enp129s0` Realtek 2.5 GbE). Wi-Fi `wlp130s0`: 192.168.4.52 (`debian_wifi`), default route metric 600, takes over when there is no cable. Static addresses, outside the router's DHCP pool (.100–.249), so no DHCP reservation is needed. See [Cable and Wi-Fi failover](#cable-and-wi-fi-failover) |
-| Port forwards | TCP 22 (SSH), 80 + 443 (NPM), 25565 (Minecraft) |
+| Port forwards | TCP 22 (SSH), 80 + 443 (NPM), 25565 (Minecraft) → 192.168.4.51. TCP 2222 → 192.168.4.52:22 (SSH over the server's Wi-Fi, for when no cable is in: `ssh -p 2222 fernando@ftoralesacosta.me`) |
 | DNS | Subdomains go through the Cloudflare proxy. `ftoralesacosta.me` and `mc.` are DNS-only, because Minecraft is not HTTP. `cloudflare-ddns` keeps `@`, `mc.` and `wiki.` current |
 | LAN DNS overrides | The router's dnsmasq sends `jellyfin.` and `music.` to 192.168.4.51 (AAAA → `::`), so Jellyfin media and DroppedNeedle uploads stay on the LAN and skip Cloudflare (whose 100 MB upload cap would otherwise reject them) |
 | Disks | `/` 256 GB NVMe (OS) · `/mnt/data` 2 TB NVMe (downloads, backups, Kiwix) · `/mnt/media` 14 TB HDD (media library) |
@@ -282,8 +282,9 @@ Prowlarr holds the indexers and syncs them to the *arr apps; Bindery pulls them 
 - **No cable at all: Wi-Fi.** `wlp130s0` always has its own 192.168.4.52 (default route metric 600,
   `/etc/network/interfaces`). `ignore_routes_with_linkdown=1` makes the kernel ignore bond0's routes
   when it has no carrier, so everything goes over Wi-Fi. Reach the server at 192.168.4.52
-  (`debian_wifi`) from the LAN; the port forwards and ftoralesacosta.me point at .51, so they are down
-  until a cable is back.
+  (`debian_wifi`) from the LAN, or from anywhere with `ssh -p 2222 fernando@ftoralesacosta.me` (router
+  forward `homelab-ssh-wifi`, WAN 2222 → .52:22). The other port forwards point at .51, so the
+  websites and Minecraft are down until a cable is back.
 - `/etc/sysctl.d/60-wired-and-wifi.conf`: `arp_ignore=1` / `arp_announce=2` (each address answers only
   on its own interface) and `ignore_routes_with_linkdown=1`.
 - Status: `cat /proc/net/bonding/bond0` (active port, link per port) · `ip route` (default via bond0).

@@ -54,7 +54,7 @@ Status: in production since 2026-10-24.
 | LAN | `br-lan` (lan1–3): **192.168.4.1/22** + 192.168.1.254/24 (management). DHCP .100–.249 |
 | Stick management | Interface `onu`: router 192.168.2.254 → stick **192.168.2.1** (firewall zone `wan`) |
 | Wi-Fi | Same SSID/password as the old eero. 2.4 GHz 27 dBm, 5 GHz 23–26 dBm. 6 GHz disabled |
-| Port forwards | TCP 22, 80, 443, 25565 → server 192.168.4.51 |
+| Port forwards | TCP 22, 80, 443, 25565 → server 192.168.4.51 (cable, `bond0`). TCP 2222 → 192.168.4.52:22 (`homelab-ssh-wifi`: SSH to the server over its Wi-Fi when no cable is in) |
 | LAN DNS overrides | `/etc/config/dhcp` → `dhcp.@dnsmasq[0].address`: `jellyfin.` and `music.ftoralesacosta.me` → 192.168.4.51, plus `/…/#` so AAAA answers `::`. Keeps Jellyfin media and DroppedNeedle uploads on the LAN, bypassing Cloudflare's 100 MB upload cap |
 
 ### Fiber stick settings (stored in the stick)
